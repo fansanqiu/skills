@@ -526,7 +526,7 @@ if [ -n "$slug" ] && [ "$remote_usable" = true ]; then
     if [ -z "$code" ]; then
       can_enforce_why="GET /repos/$slug/rulesets -> request failed before an HTTP response"
     elif [ "$code" = "403" ]; then
-      can_enforce_why="GET /repos/$slug/rulesets -> 403 (the token lacks admin access, or the plan does not include rulesets)"
+      can_enforce_why="GET /repos/$slug/rulesets -> 403 (most often a private repository on a plan without rulesets; a public repository answers 200 to anyone who can read it)"
     elif [ "$code" = "404" ]; then
       can_enforce_why="GET /repos/$slug/rulesets -> 404 (repository not found or not readable)"
     else
