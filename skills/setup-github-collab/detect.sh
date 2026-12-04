@@ -170,6 +170,115 @@ if [ -d "$workflows_dir" ]; then
     | sed 's#.*/##' | sort -u)
 fi
 
+# What each workflow does, as opposed to what it is called. The retrofit
+# decision turns on this: a repository that already validates PR titles inside
+# a file named `branch-policy.yml` has the behaviour, and reporting it as
+# missing would ask for a second copy under our name. Each rule is narrow on
+# purpose — a false positive claims work is done when it is not, which is worse
+# than the conflict it would have replaced.
+title_checks=''
+branch_checks=''
+test_workflows=''
+merge_automation=''
+merge_jobs=''
+ci_trigger=''
+if [ -d "$workflows_dir" ]; then
+  for wf in "$workflows_dir"/*.yml "$workflows_dir"/*.yaml; do
+    [ -f "$wf" ] || continue
+    wname=$(basename "$wf")
+    body=$(cat "$wf" 2>/dev/null)
+
+    # Merge-time automation is decided first and then excluded from the two PR
+    # gate roles. A workflow that reacts to `merged` compares branch names too —
+    # it has to, to know which merge it is looking at — but it runs after the
+    # gate has already passed, so counting it as the gate would let a repository
+    # with no PR check at all read as covered.
+    is_merge=false
+    if printf '%s\n' "$body" | grep -Eq 'pull_request\.merged|merged[[:space:]]*==[[:space:]]*true'; then
+      is_merge=true
+      merge_automation="$merge_automation $wname"
+
+      # Merge automation is three separate jobs, not one file. A repository can
+      # delete the merged branch and still never close an issue, or tag a release
+      # and leave the branch behind, so coverage is counted job by job.
+      if printf '%s\n' "$body" | grep -Eq 'gh issue close'; then
+        merge_jobs="$merge_jobs close-issues"
+      fi
+      if printf '%s\n' "$body" | grep -Eq 'gh api -X DELETE[^|]*(git/refs/heads|/git/refs)|git push[^|]*--delete'; then
+        merge_jobs="$merge_jobs delete-head-branch"
+      fi
+      if printf '%s\n' "$body" | grep -Eq 'gh release create'; then
+        merge_jobs="$merge_jobs create-release"
+      fi
+    fi
+
+    if [ "$is_merge" = false ]; then
+      # Title format: the PR title reaches a script, a conventional-commit
+      # vocabulary is applied to it, and the file re-runs when the title is
+      # edited. The last part is what separates a check from a workflow that
+      # merely formats a title it was given at merge time.
+      if printf '%s\n' "$body" | grep -Eq 'pull_request\.title|PR_TITLE' \
+         && printf '%s\n' "$body" | grep -Eq '(feat|fix|chore)' \
+         && printf '%s\n' "$body" | grep -Eq 'types:.*edited'; then
+        title_checks="$title_checks $wname"
+      fi
+
+      # Branch provenance: one line compares the head ref against a long-lived
+      # branch name. One-sided checks are the common shape — the trigger narrows
+      # the base, so the script only has to look at the head — and demanding
+      # both refs would miss them. The comparison has to be on one line, because
+      # a job `if:` that merely mentions the branch is a trigger condition, not
+      # a check. A file already counted as a title check is skipped: the release
+      # rule inside it compares base and head by definition, and that is not a
+      # provenance gate.
+      case " $title_checks " in
+        *" $wname "*)
+          ;;
+        *)
+          if printf '%s\n' "$body" | grep -Eq '(head_ref|HEAD_REF|head\.ref)[^|]*(!=|==|=)[^|]*(main|develop)|(main|develop)[^|]*(!=|==|=)[^|]*(head_ref|HEAD_REF|head\.ref)'; then
+            branch_checks="$branch_checks $wname"
+          fi
+          ;;
+      esac
+    fi
+
+    # Tests: a command that runs a suite or a linter. Where it runs matters as
+    # much as whether it runs — a suite that only fires on PRs into main gates
+    # exactly one kind of PR, and calling that "CI is set up" would let every
+    # feature branch merge unchecked.
+    if printf '%s\n' "$body" | grep -Eq '(npm|pnpm|yarn)[[:space:]]+(run[[:space:]]+)?(test|check|lint)|pytest|go test|cargo test|swift test|xcodebuild.*test'; then
+      test_workflows="$test_workflows $wname"
+
+      if printf '%s\n' "$body" | grep -Eq '^on:.*pull_request|^[[:space:]]*pull_request:'; then
+        branches_line=$(printf '%s\n' "$body" \
+          | awk '/^[[:space:]]*pull_request:/{f=1;next} f&&/^  [A-Za-z_]+:/{f=0} f' \
+          | grep 'branches:')
+        # A branches list naming both long-lived branches is not a release
+        # filter: in a develop/main repository every PR targets one of them, so
+        # the workflow runs on all of them and the tier is every-pr.
+        if [ -z "$branches_line" ]; then
+          this_trigger='every-pr'
+        elif printf '%s' "$branches_line" | grep -q 'main' \
+          && printf '%s' "$branches_line" | grep -q 'develop'; then
+          this_trigger='every-pr'
+        else
+          this_trigger='release-prs-only'
+        fi
+      else
+        this_trigger='push-only'
+      fi
+
+      # Keep the widest trigger seen: one workflow that runs on every PR makes
+      # the repository's tier every-pr regardless of the others.
+      if [ "$this_trigger" = 'every-pr' ]; then
+        ci_trigger='every-pr'
+      elif [ -z "$ci_trigger" ] || { [ "$ci_trigger" = 'push-only' ] && [ "$this_trigger" = 'release-prs-only' ]; }; then
+        ci_trigger=$this_trigger
+      fi
+    fi
+  done
+fi
+
 pr_template=false
 for candidate in \
   ".github/pull_request_template.md" \
@@ -223,22 +332,37 @@ if [ -n "$xcodeproj" ]; then
   STACK_EVIDENCE[${#STACK_EVIDENCE[@]}]="$project_name.xcodeproj"
 
   scheme=''
-  xcodebuild_ran=false
+  scheme=''
+  scheme_source=''
   if command -v xcodebuild >/dev/null 2>&1; then
-    xcodebuild_ran=true
     # xcodebuild -list prints targets, configurations and then schemes. The
-    # first non-blank line after the Schemes: header is the first scheme; a
-    # project with no shared schemes returns nothing, which is a real answer
-    # and is reported as such rather than invented.
+    # first non-blank line after the Schemes: header is the first scheme.
     scheme=$(xcodebuild -list -project "$xcodeproj" 2>/dev/null \
       | awk '/^[[:space:]]*Schemes:/{found=1; next}
              found { line=$0; sub(/^[[:space:]]+/, "", line); sub(/[[:space:]]+$/, "", line);
                      if (length(line) > 0) { print line; exit } }')
+    if [ -n "$scheme" ]; then
+      scheme_source='xcodebuild -list'
+    fi
   fi
+
+  # A machine with only the command line tools fails inside xcodebuild with a
+  # message on stderr and empty stdout. That is not the same answer as "the
+  # project shares no schemes" — shared schemes are files in a known directory,
+  # and reading them costs nothing.
+  if [ -z "$scheme" ]; then
+    for candidate in "$xcodeproj"/xcshareddata/xcschemes/*.xcscheme; do
+      [ -f "$candidate" ] || continue
+      scheme=$(basename "$candidate" .xcscheme)
+      scheme_source='xcshareddata/xcschemes'
+      break
+    done
+  fi
+
   if [ -n "$scheme" ]; then
-    STACK_EVIDENCE[${#STACK_EVIDENCE[@]}]="scheme: $scheme"
-  elif [ "$xcodebuild_ran" = true ]; then
-    STACK_EVIDENCE[${#STACK_EVIDENCE[@]}]="no scheme found (xcodebuild -list returned none)"
+    STACK_EVIDENCE[${#STACK_EVIDENCE[@]}]="scheme: $scheme ($scheme_source)"
+  elif command -v xcodebuild >/dev/null 2>&1; then
+    STACK_EVIDENCE[${#STACK_EVIDENCE[@]}]="no shared scheme (xcodebuild -list returned none and xcshareddata/xcschemes is empty)"
   else
     STACK_EVIDENCE[${#STACK_EVIDENCE[@]}]="scheme not probed (xcodebuild not installed)"
   fi
@@ -425,6 +549,20 @@ if [ "$develop_known" = true ] && printf '%s\n' "$branches_raw" | grep -Fxq 'dev
   develop_present=true
 fi
 
+# How far HEAD is from the remote default branch. The role scan reads the
+# working tree, so a workflow that exists only on the remote looks missing and
+# would be written a second time. The counts let step 4 say "check the remote
+# before you call this role missing" instead of guessing.
+ahead=''
+behind=''
+if [ "$is_git" = true ] && [ -n "$default_branch" ]; then
+  if git rev-parse --verify --quiet "refs/remotes/origin/$default_branch" >/dev/null 2>&1; then
+    counts=$(git rev-list --left-right --count "HEAD...origin/$default_branch" 2>/dev/null)
+    ahead=$(printf '%s' "$counts" | awk '{print $1}')
+    behind=$(printf '%s' "$counts" | awk '{print $2}')
+  fi
+fi
+
 # One reason string for every remote fact that could not be read, so the
 # evidence says why instead of always blaming the network. It is only used
 # when a branch or commit probe did not run or failed.
@@ -521,6 +659,10 @@ if [ -n "$slug" ] && [ "$remote_usable" = true ]; then
     can_enforce=true
     can_enforce_why="GET /repos/$slug/rulesets -> 200"
   else
+    # `gh api --jq` writes the JSON error body to stdout even when it exits
+    # non-zero, so the assignment above captured an object where a list of
+    # names belongs. Drop it: a plan-upgrade message is not a ruleset name.
+    rulesets_raw=''
     code=$(http_status "repos/$slug/rulesets")
     can_enforce=false
     if [ -z "$code" ]; then
@@ -682,6 +824,7 @@ printf '    "slug": %s,\n' "$(json_str_or_null "$slug")"
 printf '    "exists": %s,\n' "$(json_bool "$repo_exists")"
 printf '    "visibility": %s,\n' "$(json_str_or_null "$visibility")"
 printf '    "default_branch": %s,\n' "$(json_str_or_null "$default_branch")"
+printf '    "ahead": %s, "behind": %s,\n' "$(json_num_or_null "$ahead")" "$(json_num_or_null "$behind")"
 if [ -n "$admin" ]; then
   printf '    "admin": %s,\n' "$(json_bool "$admin")"
 else
@@ -696,6 +839,13 @@ printf '  "capabilities": { "can_enforce": %s, "can_enforce_why": %s },\n' \
 printf '  "existing": {\n'
 printf '    "branches": %s,\n' "$branches_json"
 printf '    "workflows": %s,\n' "$workflows_json"
+printf '    "workflow_roles": { "title": %s, "branch_source": %s, "tests": %s, "merge": %s },\n' \
+  "$(printf '%s\n' $title_checks | json_array_from_lines)" \
+  "$(printf '%s\n' $branch_checks | json_array_from_lines)" \
+  "$(printf '%s\n' $test_workflows | json_array_from_lines)" \
+  "$(printf '%s\n' $merge_automation | json_array_from_lines)"
+printf '    "merge_jobs": %s,\n' "$(printf '%s\n' $merge_jobs | json_array_from_lines)"
+printf '    "ci_trigger": %s,\n' "$(json_str_or_null "$ci_trigger")"
 printf '    "rulesets": %s,\n' "$rulesets_json"
 printf '    "pr_template": %s,\n' "$(json_bool "$pr_template")"
 printf '    "codeowners": %s,\n' "$(json_bool "$codeowners")"

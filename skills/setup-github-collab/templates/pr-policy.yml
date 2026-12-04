@@ -16,64 +16,28 @@ name: PR policy
 # gap is the entire reason for this file, and it is a naming convention with a
 # red X attached, not a gate.
 #
-# This file supersedes pr-title.yml. It carries the title check plus the branch
-# jobs; writing both would check titles twice and, worse, race two checks under
-# the same name. In a single-branch repo there is no provenance to check, so that
-# case gets pr-title.yml alone.
+# This file carries the branch-source jobs, plus the optional linked-issue
+# check. It does not carry the title check: that lives in pr-title.yml and is
+# written under both branch models, because the title rule already keys off the
+# head branch and handles a release PR on its own. Keeping one copy means a
+# repository that already has a title check can still get the branch jobs, and
+# a repository with the branch jobs covered is not forced to take a second
+# title check with them.
 #
-# Files in this shape only make sense with two long-lived branches. A repo with
-# just main has nothing to be exclusive about.
+# The branch jobs only make sense with two long-lived branches; a repo with just
+# main has nothing to be exclusive about. The linked-issue check does not, so
+# under trunk this file is written only when that check is turned on.
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize, ready_for_review]
+    # No `edited`: nothing here reads the title or the body as they change.
+    # `synchronize` stays, because a required check is bound to the head SHA and
+    # a new commit without a new run would leave it "Expected" forever.
+    types: [opened, reopened, synchronize, ready_for_review]
 
 permissions: {}
 
 jobs:
-  pr-title:
-    # Squash-only makes the PR title the commit subject, so this is the only
-    # check here that shapes something durable. See pr-title.yml for the format
-    # rules, and note that the condition matches it exactly: base=main AND
-    # head=develop. Keying on the base alone would be tempting here — the branch
-    # job below only lets develop open a PR against main — but that job is the
-    # part you are most likely to loosen. Let a hotfix branch into main through
-    # that one line and a title-only release rule would start demanding
-    # `release:` on a fix. The condition has to stand on its own.
-    timeout-minutes: 5
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check title
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          set -euo pipefail
-
-          if [ -z "$BASE_REF" ]; then
-            echo "::error::No base branch in the event payload."
-            exit 1
-          fi
-
-          if [ "$BASE_REF" = "main" ] && [ "$HEAD_REF" = "develop" ]; then
-            pattern='^release: .*[^[:space:]]'
-            expected='release: <what ships>'
-          else
-            pattern='^(feat|fix|chore|docs|test|refactor)(\([a-z0-9._/-]+\))?: .*[^[:space:]]'
-            expected='feat|fix|chore|docs|test|refactor, an optional (scope), then ": <summary>"'
-          fi
-
-          if grep -Eq -- "$pattern" <<< "$PR_TITLE"; then
-            echo "Title matches the required format: $PR_TITLE"
-            exit 0
-          fi
-
-          echo "::error::PR title does not match the required format."
-          echo "Expected: $expected"
-          echo "Got:      $PR_TITLE"
-          exit 1
-
   main-only-from-develop:
     # Nothing reaches main except a release. Everything that ships has already
     # been integrated into develop, which is where it was first seen by anyone

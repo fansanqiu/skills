@@ -16,7 +16,9 @@ changed, and leaves the prose alone. Delete the block to force a full run.
 
 <!-- One line per thing not set up, and the reason, so a later reader does not
      "fix" it as an oversight. Examples: no develop branch, linked-issue check
-     off, no CODEOWNERS. -->
+     off, no CODEOWNERS. A repository convention kept against the template — an
+     existing commit-type set, a merge method a workflow depends on, a
+     hand-written workflow doc left in place — goes here too, with the reason. -->
 
 ## Rerunning
 
@@ -24,7 +26,7 @@ changed, and leaves the prose alone. Delete the block to force a full run.
 
 ```yaml
 branch_model: trunk          # trunk | develop-main
-ci_tier: every-pr            # every-pr | release-prs-only | none
+ci_tier: every-pr            # every-pr | release-prs-only | push-only | none
 require_linked_issue: false  # true | false
 required_checks: []          # job names a ruleset requires, as GitHub reports them
 ```
