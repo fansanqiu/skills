@@ -4,20 +4,9 @@ A collection of skills for AI coding agents: small, opinionated runbooks an agen
 
 ## Install
 
-Pick one of the three paths. Running two of them installs the same skill twice, in two places, and you will get to debug which copy is stale.
+Pick one of the two paths. Running both installs the same skill twice, in two places, and you will get to debug which copy is stale.
 
-_Unverified (未验证): the repository is not published yet, so none of the three paths has been run against it end to end. The syntax follows the Claude Code marketplace reference and the skills CLI reference; what has not been exercised is the published repository behind the commands._
-
-### Claude Code, from the plugin marketplace
-
-```bash
-claude plugin marketplace add fansanqiu/skills
-claude plugin install fansanqiu-skills@fansanqiu
-```
-
-If `marketplace add` refuses this repository, take the `npx` path instead — it reaches the same files without going through the marketplace registry.
-
-### Any supported agent, from the skills CLI
+### From the skills CLI
 
 ```bash
 npx skills@latest add fansanqiu/skills -a claude-code --skill setup-github-collab
