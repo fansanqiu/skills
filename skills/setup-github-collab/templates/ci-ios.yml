@@ -1,0 +1,45 @@
+name: CI (iOS)
+
+# macOS minutes bill at roughly ten times the Linux rate ($0.062/minute), so the
+# two things that matter in this file are cancelling a superseded run instead of
+# letting it finish, and never letting a wedged simulator bill for an hour. The
+# timeout is not ceremony here; a hung xcodebuild has no self-terminating
+# failure mode.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-ios-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    timeout-minutes: 45
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        # CODE_SIGNING_ALLOWED=NO is what makes this run without certificates or
+        # a provisioning profile on the runner: simulator builds do not need
+        # signing, and without the flag xcodebuild goes looking for a profile
+        # that deliberately is not in CI. No secrets, no keychain setup, nothing
+        # to rotate.
+        #
+        # The destination is named rather than addressed by UDID because runner
+        # images rebuild their simulator set between releases, and a hardcoded
+        # UDID stops existing without any error that says so. If a future image
+        # drops this device, `xcrun simctl list devices available` in the same
+        # job prints the names that are present.
+        run: |
+          xcodebuild test \
+            -project __PROJECT__.xcodeproj \
+            -scheme __SCHEME__ \
+            -destination 'platform=iOS Simulator,name=iPhone 15' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO

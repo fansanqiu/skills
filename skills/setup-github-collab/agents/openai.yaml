@@ -1,0 +1,5 @@
+interface:
+  display_name: "Setup GitHub collaboration"
+  short_description: "Set up CI, PR checks and branch rules"
+policy:
+  allow_implicit_invocation: false

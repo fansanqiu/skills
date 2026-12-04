@@ -1,0 +1,169 @@
+name: PR policy
+
+# Read this before treating any of it as a security boundary: none of it is one.
+#
+# Every branch check below compares two strings — the base branch name and the
+# head branch name — and nothing else. No job looks at what the branch contains,
+# at who pushed, or at whether the commits arrived through a PR at all. Push
+# straight to refs/heads/develop and every check passes, because there is no PR
+# for them to run against. The checks describe the shape of PRs; they cannot
+# constrain pushes.
+#
+# What actually stops a direct push is a repository ruleset on the long-lived
+# branches — deletion, non-fast-forward, and required pull request. The workflows
+# here exist because the ruleset has no rule for branch provenance: it can demand
+# that a PR exists, it cannot demand that the PR came from develop. That single
+# gap is the entire reason for this file, and it is a naming convention with a
+# red X attached, not a gate.
+#
+# This file supersedes pr-title.yml. It carries the title check plus the branch
+# jobs; writing both would check titles twice and, worse, race two checks under
+# the same name. In a single-branch repo there is no provenance to check, so that
+# case gets pr-title.yml alone.
+#
+# Files in this shape only make sense with two long-lived branches. A repo with
+# just main has nothing to be exclusive about.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+jobs:
+  pr-title:
+    # Squash-only makes the PR title the commit subject, so this is the only
+    # check here that shapes something durable. See pr-title.yml for the format
+    # rules. Here the release form keys off base=main, which is equivalent: the
+    # branch jobs below only let develop open a PR against main.
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check title
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$BASE_REF" ]; then
+            echo "::error::No base branch in the event payload."
+            exit 1
+          fi
+
+          if [ "$BASE_REF" = "main" ]; then
+            pattern='^release: .*[^[:space:]]'
+            expected='release: <what ships>'
+          else
+            pattern='^(feat|fix|chore|docs|test|refactor)(\([a-z0-9._/-]+\))?: .*[^[:space:]]'
+            expected='feat|fix|chore|docs|test|refactor, an optional (scope), then ": <summary>"'
+          fi
+
+          if grep -Eq -- "$pattern" <<< "$PR_TITLE"; then
+            echo "Title matches the required format: $PR_TITLE"
+            exit 0
+          fi
+
+          echo "::error::PR title does not match the required format."
+          echo "Expected: $expected"
+          echo "Got:      $PR_TITLE"
+          exit 1
+
+  main-only-from-develop:
+    # Nothing reaches main except a release. Everything that ships has already
+    # been integrated into develop, which is where it was first seen by anyone
+    # other than its author. Without this, develop is a suggestion.
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check branch source
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+
+          if [ "$BASE_REF" != "main" ]; then
+            echo "Not targeting main; this check does not apply."
+            exit 0
+          fi
+
+          if [ "$HEAD_REF" = "develop" ]; then
+            echo "main <- develop, as intended."
+            exit 0
+          fi
+
+          echo "::error::PRs into main must come from develop; this one comes from '$HEAD_REF'."
+          echo "Retarget it at develop, merge it there, then release from develop."
+          exit 1
+
+  develop-not-from-main:
+    # The reverse direction. Merging main back into develop looks harmless and
+    # is how a hotfix slips past integration review; it also drags release
+    # commits into the integration line, where the next release PR proposes them
+    # again. Fixes belong on develop first.
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check branch source
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+
+          if [ "$BASE_REF" != "develop" ]; then
+            echo "Not targeting develop; this check does not apply."
+            exit 0
+          fi
+
+          if [ "$HEAD_REF" != "main" ]; then
+            echo "develop <- '$HEAD_REF', which is ordinary work. Allowed."
+            exit 0
+          fi
+
+          echo "::error::develop must not receive PRs from main. Bring the fix to develop as its own change."
+          exit 1
+
+  require-linked-issue:
+    # Off by default, and off is the right answer for most repos. It is a team
+    # convention rather than anything GitHub recommends, and the convention only
+    # pays for itself when issues are a real input surface — filed by users,
+    # triaged, then implemented — instead of notes an author writes to themself.
+    #
+    # Turn it on with a repository variable rather than an edit here: Settings ->
+    # Secrets and variables -> Actions -> Variables -> New variable,
+    # REQUIRE_LINKED_ISSUE = true. The check then appears under its fixed name
+    # and can be added to the ruleset's required checks; deleting the variable
+    # turns it off again. There is no diff either way, so the switch survives
+    # template updates.
+    if: vars.REQUIRE_LINKED_ISSUE == 'true'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for a linked issue
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+
+          # Why a regex over the body instead of the API's closingIssuesReferences:
+          # that field is only populated for PRs whose base is the default branch.
+          # When feature PRs land on develop, it is empty for exactly the PRs this
+          # check exists to guard. It is not a cheaper route to the same answer,
+          # it is the wrong answer.
+          #
+          # Why the keyword has to own its line: a body that documents the
+          # convention — "put `Closes #12` at the top" — would otherwise satisfy
+          # its own rule, and so would a PR that mentions an issue in passing. A
+          # line whose entire content is the reference cannot be an example; an
+          # inline mention nearly always is.
+          pattern='^[[:space:]]*([-*][[:space:]]+)?(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and)[[:space:]]*#[0-9]+)*[[:space:]]*$'
+
+          if grep -Eqi -- "$pattern" <<< "${PR_BODY:-}"; then
+            echo "Body contains a closing reference on its own line."
+            exit 0
+          fi
+
+          echo "::error::No linked issue. Add a line of its own to the PR body, for example: Closes #123"
+          exit 1

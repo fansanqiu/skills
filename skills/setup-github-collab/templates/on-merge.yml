@@ -1,0 +1,219 @@
+name: On merge
+
+# Every job here exists because the repo has a second long-lived branch, not
+# because any of it is a good idea on its own. GitHub already closes linked
+# issues on merge and already deletes merged branches; both of those defaults
+# assume one branch that never merges anywhere.
+#
+# Linked issues: the native closing behaviour only fires for PRs into the default
+# branch. Feature PRs land on develop, so it never fires where an issue is
+# actually resolved — by the time the release PR reaches main the issue is open
+# and the only thing pointing at it is a closed PR.
+#
+# Branch deletion: delete_branch_on_merge is deliberately left off, because it
+# deletes every merged head and develop is a merged head the moment it merges
+# into main. The setting cannot express "except these two names"; this workflow
+# can. Turning the setting on would erase the integration branch on the first
+# release.
+#
+# Forked PRs are excluded from all three jobs. A pull_request run triggered by a
+# fork gets a read-only token no matter how the PR was merged, so every write
+# below would fail with 403 after the merge has already happened. Doing nothing
+# there is the honest outcome; the maintainer closes and releases by hand.
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  close-linked-issues:
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Close linked issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+
+          # Kept identical to the pattern in pr-policy.yml on purpose: the two
+          # have to agree on what a link is, or a body that satisfied the check
+          # will not close anything. Same own-line rule, same reason.
+          pattern='^[[:space:]]*([-*][[:space:]]+)?(closes|fixes|resolves)[[:space:]]*:?[[:space:]]*#[0-9]+([[:space:]]*(,|and)[[:space:]]*#[0-9]+)*[[:space:]]*$'
+
+          # `|| true` is load-bearing, not defensive noise: grep exits 1 when a
+          # body has no reference, pipefail turns that into a failed assignment,
+          # and a merge without a linked issue would then fail this job instead
+          # of doing nothing. A PR that closes nothing is the common case.
+          numbers=$(printf '%s\n' "${PR_BODY:-}" \
+            | grep -Eoi -- "$pattern" \
+            | grep -Eo '#[0-9]+' \
+            | tr -d '#' \
+            | sort -u || true)
+
+          if [ -z "$numbers" ]; then
+            echo "No closing references in the body; nothing to close."
+            exit 0
+          fi
+
+          for n in $numbers; do
+            # The body can point at a PR as easily as at an issue — "#42" where
+            # 42 is another PR is a common slip — and closing a PR through the
+            # issues endpoint is not the same operation. Already-closed issues
+            # are skipped too, which matters most for the release PR: it usually
+            # repeats everything develop closed days earlier.
+            if ! meta=$(gh api "repos/$REPO/issues/$n" --jq '.state + " " + (has("pull_request") | tostring)'); then
+              echo "Could not read #$n; skipping it rather than failing the job."
+              continue
+            fi
+
+            state=${meta%% *}
+            is_pr=${meta##* }
+
+            if [ "$is_pr" = "true" ]; then
+              echo "Skipping #$n: it is a pull request."
+              continue
+            fi
+
+            if [ "$state" = "closed" ]; then
+              echo "Skipping #$n: already closed."
+              continue
+            fi
+
+            # One comment, then close. The comment is what makes the closure
+            # traceable later; GitHub's grouped timeline is easy to lose track of
+            # once a repo has more than a few dozen closed issues.
+            gh api -X POST "repos/$REPO/issues/$n/comments" \
+              --field body="Closed by $PR_URL." >/dev/null
+            gh api -X PATCH "repos/$REPO/issues/$n" --field state=closed >/dev/null
+            echo "Closed #$n."
+          done
+
+  delete-head-branch:
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete the merged branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+
+          case "$HEAD_REF" in
+            main|develop)
+              echo "$HEAD_REF is long-lived; keeping it."
+              exit 0
+              ;;
+          esac
+
+          gh api -X DELETE "repos/$REPO/git/refs/heads/$HEAD_REF"
+          echo "Deleted $HEAD_REF."
+
+  create-release:
+    # Only the line that lands on main ships. A merge into develop is
+    # integration, and tagging it would put a version on work nobody has
+    # released.
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Find the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # Two places a version can come from, and the choice is not
+          # arbitrary. A Node repo keeps it in package.json's version field. An
+          # iOS repo keeps it in MARKETING_VERSION inside the Xcode project,
+          # because that is the number that reaches the App Store — a version
+          # kept anywhere else would drift from the binary users install.
+          #
+          # A repo with neither source gets no release. Guessing a number from a
+          # tag that does not exist yet, or from a date, produces a release note
+          # that is wrong in the one field anyone reads. Skipping is the only
+          # outcome that stays true.
+          version=''
+          source=''
+
+          if [ -f package.json ]; then
+            version=$(sed -nE '/"version"[[:space:]]*:/{s/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p;q;}' package.json)
+            source='package.json'
+          else
+            # `q` in the sed script rather than a pipe to `head -n1`. An Xcode
+            # project holds one MARKETING_VERSION per build configuration, so
+            # there is normally more than one match here, and `head` closing the
+            # pipe early would hand sed a SIGPIPE that pipefail turns into a
+            # failed step — after the release had already been decided.
+            for pbx in ./*.xcodeproj/project.pbxproj; do
+              [ -f "$pbx" ] || continue
+              version=$(sed -nE '/MARKETING_VERSION = /{s/.*MARKETING_VERSION = ([^;]+);.*/\1/p;q;}' "$pbx" | tr -d ' "')
+              source="$pbx"
+              break
+            done
+          fi
+
+          if [ -z "$version" ]; then
+            echo "::notice::No version source found (package.json version or Xcode MARKETING_VERSION). No release created."
+            exit 0
+          fi
+
+          tag="v$version"
+
+          # A rerun of the same merge, or a release PR whose version was not
+          # bumped, would otherwise fail on a duplicate tag after the merge is
+          # already history.
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::notice::Tag $tag already exists; nothing to release."
+            exit 0
+          fi
+
+          echo "Read $tag from $source."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Create the release
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          # --target pins the tag to the merge commit rather than to whatever
+          # main happens to be by the time this step runs; notes are generated
+          # so the release body lists what actually went in.
+          gh release create "$TAG" \
+            --repo "$REPO" \
+            --target "$SHA" \
+            --title "$TAG" \
+            --generate-notes

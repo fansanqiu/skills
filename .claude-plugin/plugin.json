@@ -1,0 +1,23 @@
+{
+  "name": "fansanqiu-skills",
+  "version": "0.1.0",
+  "description": "Skills for AI coding agents: Git and GitHub workflow setup that adapts to the repository instead of assuming a branch model.",
+  "author": {
+    "name": "fansanqiu"
+  },
+  "homepage": "https://github.com/fansanqiu/skills",
+  "repository": "https://github.com/fansanqiu/skills",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "skills",
+    "claude-code",
+    "codex",
+    "git-workflow",
+    "github-actions",
+    "branch-protection"
+  ],
+  "skills": [
+    "./skills/setup-github-collab"
+  ]
+}

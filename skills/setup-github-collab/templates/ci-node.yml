@@ -1,0 +1,74 @@
+name: CI
+
+# When this runs is a decision, not a fact, so it is worth stating what each
+# setting costs before someone changes it without knowing.
+#
+# Every PR — what this file ships. Each push to each PR runs lint and the full
+# suite, so nothing reaches develop unexecuted. On a public repo the standard
+# runner is free and the only cost is wall-clock time and a queue slot. On a
+# private repo it is metered against a monthly allowance ($12 on Free, $18 on
+# Pro/Team), and a chatty PR can spend a meaningful share of it.
+#
+# Release PRs only — narrow the trigger to `branches: [main]` and only the
+# develop -> main PR runs. Cost drops to roughly one run per release. What that
+# buys is worth naming: develop then accumulates code that nothing ever
+# executed, so the release PR is the first time the whole thing runs together,
+# and a failure there blocks the release instead of the feature. It is only a
+# good trade if something else already validates develop.
+#
+# The setup flow asks which of the two the repo wants; switching is the one
+# trigger line either way.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+# Grouped by PR number so a new push cancels the previous commit's run of this
+# workflow — a green tick on a commit nobody is looking at any more is worse than
+# no tick — while other PRs and other workflows keep their own groups.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # corepack comes before setup-node for a reason that is invisible until it
+      # breaks: setup-node's cache step shells out to the package manager to ask
+      # where its store lives, and on a fresh runner that binary does not exist
+      # yet, so the job dies in setup rather than in a test. The runner image
+      # ships Node, which is all corepack needs.
+      - name: Enable __PKG_MANAGER__
+        run: corepack enable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: __PKG_MANAGER__
+
+      - name: Install
+        # The lockfile-exact install has a different spelling in each of the
+        # three managers — `npm ci`, `pnpm install --frozen-lockfile`, `yarn
+        # install --frozen-lockfile` — and no single invocation is correct for
+        # all of them: the one that does not recognise the flag either rejects it
+        # or looks for a script with that name. The case keeps every branch
+        # exact, so the template is right whichever value was substituted.
+        run: |
+          case "__PKG_MANAGER__" in
+            npm)  npm ci ;;
+            pnpm) pnpm install --frozen-lockfile ;;
+            yarn) yarn install --frozen-lockfile ;;
+          esac
+
+      - name: Lint
+        run: __PKG_MANAGER__ run lint
+
+      - name: Test
+        run: __PKG_MANAGER__ run test

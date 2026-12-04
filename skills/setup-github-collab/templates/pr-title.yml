@@ -1,0 +1,79 @@
+name: PR title
+
+# Merges are squash-only, which makes the PR title the commit subject. Nothing
+# reformats it afterwards and nothing adds the type prefix later: what is typed
+# into the PR is what `git log` shows for the next several years. So the title is
+# not decoration on a list view, it is the only thing shaping the history, and it
+# is the one format rule that is worth having even in a repo with a single
+# branch — it costs a few seconds per PR and pays back every time someone reads
+# the log instead of the diff.
+#
+# Two shapes. A PR whose head is develop is the one that cuts a version, and
+# releases take a `release:` prefix so the log reads as a list of cut versions.
+# Everything else takes a conventional prefix.
+#
+# The condition keys off the head branch, not the base. In a develop/main repo
+# the two are interchangeable, because the branch policy only lets develop open
+# PRs against main: "base is main" and "this is a release" say the same thing.
+#
+# In a single-branch repo they stop being interchangeable. Every PR targets main,
+# so keying off the base would demand `release:` on every feature PR — right
+# about the syntax, wrong about the meaning. Keying off the head is correct under
+# both models: develop is the only branch that ever opens a release, and a
+# single-branch repo never has one.
+
+on:
+  pull_request:
+    # `synchronize` earns its place even though a push cannot change a title.
+    # A required status check is bound to the head SHA, so a new commit without
+    # a new run leaves the check "Expected" and blocks the merge forever. The
+    # answer is predictable; the run still has to happen.
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+# The title arrives in the event payload. No job here touches the API, so
+# nothing is granted — a later step that needs a scope has to ask for it by name.
+permissions: {}
+
+jobs:
+  pr-title:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check title
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+
+          # An empty base branch means the event is not the one this job was
+          # written for. Failing loudly beats guessing which rule to apply and
+          # reporting a pass that was never checked.
+          if [ -z "$BASE_REF" ]; then
+            echo "::error::No base branch in the event payload."
+            exit 1
+          fi
+
+          if [ "$BASE_REF" = "main" ] && [ "$HEAD_REF" = "develop" ]; then
+            pattern='^release: .*[^[:space:]]'
+            expected='release: <what ships>'
+          else
+            # The scope is optional because a small change rarely has one, and
+            # an unwanted "(core)" in every subject is worse than none.
+            pattern='^(feat|fix|chore|docs|test|refactor)(\([a-z0-9._/-]+\))?: .*[^[:space:]]'
+            expected='feat|fix|chore|docs|test|refactor, an optional (scope), then ": <summary>"'
+          fi
+
+          # Case-sensitive on purpose: "Fix: ..." and "FEAT: ..." have to fail,
+          # otherwise the type set that makes the log scannable drifts apart one
+          # capitalised title at a time.
+          if grep -Eq -- "$pattern" <<< "$PR_TITLE"; then
+            echo "Title matches the required format: $PR_TITLE"
+            exit 0
+          fi
+
+          echo "::error::PR title does not match the required format."
+          echo "Expected: $expected"
+          echo "Got:      $PR_TITLE"
+          exit 1

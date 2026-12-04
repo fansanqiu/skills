@@ -1,0 +1,14 @@
+{
+  "name": "fansanqiu",
+  "description": "Skills for AI coding agents: Git and GitHub workflow setup that adapts to the repository instead of assuming a branch model.",
+  "owner": {
+    "name": "fansanqiu"
+  },
+  "plugins": [
+    {
+      "name": "fansanqiu-skills",
+      "source": "./",
+      "description": "Initialize GitHub collaboration configuration in any Git repository: branch model, PR shape, merge automation."
+    }
+  ]
+}
