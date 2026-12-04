@@ -394,13 +394,35 @@ if [ "$repo_exists" = true ]; then
   fi
 fi
 
+# Local branches are a fact of their own, not a fallback for a failed API call.
+# A repository with no remote still has branches, and answering "no develop"
+# from a probe that never ran is how a local develop/main repo gets talked into
+# trunk on absence of evidence. Union them, local first, deduped.
+local_branches_raw=''
+if [ "$is_git" = true ]; then
+  local_branches_raw=$(git for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null)
+fi
+if [ -n "$local_branches_raw" ]; then
+  if [ -n "$branches_raw" ]; then
+    branches_raw=$(printf '%s\n%s\n' "$local_branches_raw" "$branches_raw" \
+      | awk 'NF && !seen[$0]++')
+  else
+    branches_raw=$local_branches_raw
+  fi
+fi
+
 develop_present=false
 develop_known=false
+develop_source=''
 if [ "$branches_known" = true ]; then
   develop_known=true
-  if printf '%s\n' "$branches_raw" | grep -Fxq 'develop'; then
-    develop_present=true
-  fi
+  develop_source="source: GitHub API and local refs"
+elif [ -n "$local_branches_raw" ]; then
+  develop_known=true
+  develop_source="source: local refs, no remote probed"
+fi
+if [ "$develop_known" = true ] && printf '%s\n' "$branches_raw" | grep -Fxq 'develop'; then
+  develop_present=true
 fi
 
 # One reason string for every remote fact that could not be read, so the
@@ -567,9 +589,9 @@ EVIDENCE=()
 case "$develop_known" in
   true)
     if [ "$develop_present" = true ]; then
-      EVIDENCE[${#EVIDENCE[@]}]="develop branch: present (GET /repos/$slug/branches lists it)"
+      EVIDENCE[${#EVIDENCE[@]}]="develop branch: present ($develop_source)"
     else
-      EVIDENCE[${#EVIDENCE[@]}]="develop branch: absent (GET /repos/$slug/branches lists no branch named develop)"
+      EVIDENCE[${#EVIDENCE[@]}]="develop branch: absent ($develop_source)"
     fi
     ;;
   false)

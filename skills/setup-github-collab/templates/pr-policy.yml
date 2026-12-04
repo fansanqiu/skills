@@ -34,14 +34,19 @@ jobs:
   pr-title:
     # Squash-only makes the PR title the commit subject, so this is the only
     # check here that shapes something durable. See pr-title.yml for the format
-    # rules. Here the release form keys off base=main, which is equivalent: the
-    # branch jobs below only let develop open a PR against main.
+    # rules, and note that the condition matches it exactly: base=main AND
+    # head=develop. Keying on the base alone would be tempting here — the branch
+    # job below only lets develop open a PR against main — but that job is the
+    # part you are most likely to loosen. Let a hotfix branch into main through
+    # that one line and a title-only release rule would start demanding
+    # `release:` on a fix. The condition has to stand on its own.
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
       - name: Check title
         env:
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
@@ -51,7 +56,7 @@ jobs:
             exit 1
           fi
 
-          if [ "$BASE_REF" = "main" ]; then
+          if [ "$BASE_REF" = "main" ] && [ "$HEAD_REF" = "develop" ]; then
             pattern='^release: .*[^[:space:]]'
             expected='release: <what ships>'
           else
