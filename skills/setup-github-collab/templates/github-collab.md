@@ -29,4 +29,5 @@ branch_model: trunk          # trunk | develop-main
 ci_tier: every-pr            # every-pr | release-prs-only | push-only | none
 require_linked_issue: false  # true | false
 required_checks: []          # job names a ruleset requires, as GitHub reports them
+agent_rules: agents-md       # agents-md | claude-md | none
 ```

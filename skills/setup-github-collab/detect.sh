@@ -228,18 +228,18 @@ if [ -d "$workflows_dir" ]; then
       # the base, so the script only has to look at the head — and demanding
       # both refs would miss them. The comparison has to be on one line, because
       # a job `if:` that merely mentions the branch is a trigger condition, not
-      # a check. A file already counted as a title check is skipped: the release
-      # rule inside it compares base and head by definition, and that is not a
-      # provenance gate.
+      # a check. Inside a title check, a line that also names the base ref is
+      # skipped: that is the release rule choosing a title pattern, not a
+      # provenance gate. Only that line is skipped, not the file, because one
+      # file can carry both a title job and the branch jobs.
+      head_cmp='(head_ref|HEAD_REF|head\.ref)[^|]*(!=|==|=)[^|]*(main|develop)|(main|develop)[^|]*(!=|==|=)[^|]*(head_ref|HEAD_REF|head\.ref)'
       case " $title_checks " in
-        *" $wname "*)
-          ;;
-        *)
-          if printf '%s\n' "$body" | grep -Eq '(head_ref|HEAD_REF|head\.ref)[^|]*(!=|==|=)[^|]*(main|develop)|(main|develop)[^|]*(!=|==|=)[^|]*(head_ref|HEAD_REF|head\.ref)'; then
-            branch_checks="$branch_checks $wname"
-          fi
-          ;;
+        *" $wname "*) cmp_lines=$(printf '%s\n' "$body" | grep -E "$head_cmp" | grep -Ev 'base_ref|BASE_REF|base\.ref') ;;
+        *) cmp_lines=$(printf '%s\n' "$body" | grep -E "$head_cmp") ;;
       esac
+      if [ -n "$cmp_lines" ]; then
+        branch_checks="$branch_checks $wname"
+      fi
     fi
 
     # Tests: a command that runs a suite or a linter. Where it runs matters as
@@ -307,6 +307,27 @@ if [ "$is_git" = true ]; then
   # global config still changes where Git looks, and the skill's acceptance
   # check reads the same command without flags.
   hooks_path=$(git config --get core.hooksPath 2>/dev/null)
+fi
+
+# Agent rule files. The rules live in one file and the other points at it, so
+# the probes answer two questions: does the rules section exist (collab_section_file),
+# and does CLAUDE.md carry the pointer section that sends an agent there.
+claude_md=false
+agents_md=false
+collab_section_file=''
+claude_pointer=false
+for f in CLAUDE.md AGENTS.md; do
+  if [ -f "$repo_root/$f" ]; then
+    if [ "$f" = 'CLAUDE.md' ]; then claude_md=true; else agents_md=true; fi
+    if [ -z "$collab_section_file" ] && grep -Eq '^##[[:space:]]+GitHub collaboration[[:space:]]*$' "$repo_root/$f" 2>/dev/null; then
+      collab_section_file=$f
+    fi
+  fi
+done
+# An `@AGENTS.md` import counts as the pointer: Claude Code loads the imported
+# file, which is a stronger guarantee than a sentence asking the agent to.
+if [ "$claude_md" = true ] && grep -Eq '^##[[:space:]]+Agent instructions[[:space:]]*$|^[[:space:]]*@(\./)?AGENTS\.md[[:space:]]*$' "$repo_root/CLAUDE.md" 2>/dev/null; then
+  claude_pointer=true
 fi
 
 # --- Stack ------------------------------------------------------------------
@@ -849,6 +870,10 @@ printf '    "ci_trigger": %s,\n' "$(json_str_or_null "$ci_trigger")"
 printf '    "rulesets": %s,\n' "$rulesets_json"
 printf '    "pr_template": %s,\n' "$(json_bool "$pr_template")"
 printf '    "codeowners": %s,\n' "$(json_bool "$codeowners")"
+printf '    "claude_md": %s,\n' "$(json_bool "$claude_md")"
+printf '    "agents_md": %s,\n' "$(json_bool "$agents_md")"
+printf '    "collab_section_file": %s,\n' "$(json_str_or_null "$collab_section_file")"
+printf '    "claude_pointer": %s,\n' "$(json_bool "$claude_pointer")"
 printf '    "hooks_path": %s\n' "$(json_str_or_null "$hooks_path")"
 printf '  },\n'
 printf '  "stack": { "kind": %s, "evidence": %s, "release": %s }\n' \

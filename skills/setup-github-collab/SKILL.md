@@ -1,6 +1,6 @@
 ---
 name: setup-github-collab
-description: Set up or complete a repo's GitHub collaboration layer — CI, PR title check, branch-source checks, PR template, local push guard, merge automation and branch rules — choosing trunk or develop/main from the repo's own evidence, and filling only the roles no existing workflow already covers.
+description: Set up or complete a repo's GitHub collaboration layer — CI, PR title check, branch-source checks, PR template, local push guard, merge automation, branch rules, and agent rules in AGENTS.md or CLAUDE.md — choosing trunk or develop/main from the repo's own evidence, and filling only the roles no existing workflow already covers.
 disable-model-invocation: true
 ---
 
@@ -12,13 +12,13 @@ The premise worth stating up front: a second long-lived branch is not a best pra
 
 ## 1. Explore
 
-Run `detect.sh` from the repository you are setting up — it takes the current directory as the repository, with no path argument. It reads only and writes nothing. It returns one JSON object covering: `gh` (installed, authenticated, host), `repo` (is git, slug, exists, visibility, default branch, admin, contributor count), `branch_model` (suggested plus a list of evidence strings), `capabilities` (whether rulesets are enforceable, and why), `existing` (branches, workflow filenames, ruleset names, PR template, CODEOWNERS, `core.hooksPath`, and a role scan), and `stack` (kind, evidence files, release marker).
+Run `detect.sh` from the repository you are setting up — it takes the current directory as the repository, with no path argument. It reads only and writes nothing. It returns one JSON object covering: `gh` (installed, authenticated, host), `repo` (is git, slug, exists, visibility, default branch, admin, contributor count), `branch_model` (suggested plus a list of evidence strings), `capabilities` (whether rulesets are enforceable, and why), `existing` (branches, workflow filenames, ruleset names, PR template, CODEOWNERS, `core.hooksPath`, `claude_md` and `agents_md`, `collab_section_file` naming whichever file carries the rules section, `claude_pointer` for the pointer section in `CLAUDE.md`, and a role scan), and `stack` (kind, evidence files, release marker).
 
 The role scan is where the retrofit starts, and it is a candidate list rather than a verdict: `workflow_roles` names the files whose text matches each role, `merge_jobs` names which of the three merge actions some workflow performs, and `ci_trigger` says where the test workflow runs — `every-pr`, `release-prs-only`, `push-only`, or null when there is none. Each is a pattern match. Step 4 says what to confirm before trusting one.
 
 Two facts beside the scan bound what it can see. The scan reads the working tree, so `repo.behind` says how far that tree is from the remote default branch: when it is above zero, a workflow can exist on the remote and be invisible here, and `git ls-tree -r origin/<default_branch> -- .github/workflows` settles it before any role is called missing. And `repo.default_branch` decides which native behaviour applies — GitHub closes linked issues for PRs merged into the default branch and not for others.
 
-Then read `docs/agents/github-collab.md` if it exists. That file is this skill's memory from a previous run: prose for a human plus a fenced block for the machine. When present, treat every answered question as settled — do not re-ask the branch model or the CI tier — and reduce step 2 to a diff between the recorded decisions and current facts.
+Then read `docs/agents/github-collab.md` if it exists. That file is this skill's memory from a previous run: prose for a human plus a fenced block for the machine. When present, treat every answered question as settled — do not re-ask the branch model or the CI tier — and reduce step 2 to a diff between the recorded decisions and current facts. A key the block lacks was never answered, usually because the file predates that question: ask it in step 3 and add the key on write.
 
 When that file is absent but `docs/agents/git-workflow.md` exists, the repository has a written model anyway. Read it as corroboration rather than as settled decisions: it records the convention the team follows, not the choices this skill would have asked about. A repository fully configured without the state file is a first run, so the questions in step 3 still get asked — once, with the evidence you already have.
 
@@ -44,7 +44,7 @@ The capability report is short and factual: whether rulesets are enforceable, ba
 
 When the capability report says enforcement is unavailable, say what that changes: the files are still complete, but merges are held by discipline and the local hook only. A user who believes a gate exists but does not is worse off than one who knows there is none.
 
-End the report with the gap list: which of the four roles are already covered and by which file, which files would be created, and which existing files would be left alone or shown as a diff.
+End the report with the gap list: which of the five roles are already covered and by which file, which files would be created, and which existing files would be left alone or shown as a diff.
 
 ## 3. Ask
 
@@ -53,6 +53,7 @@ Ask only what `detect.sh` cannot prove and the state file does not already recor
 - **CI tier.** Whether CI can run is a fact; whether it is worth running is a trade-off. Lay out the cost when you ask: standard runners on a public repo are free; a private repo includes $12/month on Free and $18/month on Pro/Team; macOS minutes cost about ten times Linux. Then let them choose the tier, or skip CI — and recommend the first, which is what the template ships. Release-PRs-only is a second tier that exists only under develop/main; a single-branch repo has no release PRs, so do not offer it there. The tier and the tests role have to agree: under release-PRs-only, a workflow that runs on PRs into `main` covers the role, and writing an every-PR workflow would override a decision the team made about cost. Say which one you are keeping.
 - **Stack preset** when `detect.sh` is ambiguous between a Node project and an iOS project, or sees neither.
 - **`require-linked-issue`**, offered off by default with one line of reasoning, and only raised if issues are plausibly an external input surface.
+- **Where the agent rules live** — `agents-md`, `claude-md` or `none`, as step 4 defines them. Recommend `agents-md`: `AGENTS.md` is read by Codex, Cursor and most other agents, and the `CLAUDE.md` pointer brings Claude Code to the same file, so every agent follows one copy. Offer `claude-md` as the fit for a team that uses Claude Code alone and wants one file instead of two. State what already exists from `existing.claude_md`, `existing.agents_md` and `existing.collab_section_file`, because an existing rules section in the other file turns the choice into a move.
 - **Permission to execute remote writes**, which defaults to no (step 5).
 
 Do not ask what the evidence already answers. Do not ask the branch model when strong evidence settled it, and never re-ask anything the state file records. Do not ask about visibility, default branch, package manager, contributor count, or which workflows exist — those are facts you can read. Do not ask whether you may overwrite a file: the answer is always no.
@@ -67,8 +68,17 @@ List every role, say covered or missing, and name the file that covers it or wil
 | branch source | [pr-policy.yml](templates/pr-policy.yml) | a workflow compares the head ref with a long-lived branch, in each direction the model needs |
 | tests | [ci-node.yml](templates/ci-node.yml) or [ci-ios.yml](templates/ci-ios.yml) | a workflow runs the suite or the linter on PRs at the chosen tier — every PR, or release PRs only when that is the tier |
 | merge | [on-merge.yml](templates/on-merge.yml) | each of the three actions happens — in a workflow, natively, or through a setting |
+| agent rules | [agent-rules.md](templates/agent-rules.md) | the `## GitHub collaboration` section sits in the file the chosen layout names and nowhere else; under `agents-md`, `CLAUDE.md` also carries the `## Agent instructions` pointer |
 
 Coverage comes from three places, and the scan sees only the first. A workflow does the job; GitHub does it natively; or a repository setting does it. Closing linked issues is native for PRs merged into the default branch, so under develop/main it is native only when `develop` is the default — when `main` is the default, a workflow is needed. Deleting the merged head branch is native when `delete_branch_on_merge` is true, and the setting is why the template's own job exists: it also deletes `develop` when that branch merges into `main`. Name the source for every covered role; "covered" without a source is the claim this step exists to prevent.
+
+The agent-rules role is the one whose coverage lives inside files the repository already edits, and it is the role that carries the setup to people who do not use git: they ask for the change in plain language, and the rules are what keep the agent that performs it on a branch with a PR instead of a push to `develop`. Where the rules live is the user's choice from step 3, recorded as `agent_rules`; whichever layout it is, the rules exist in one file only.
+
+- `agents-md` — `AGENTS.md` holds the rules; create it when absent, otherwise add or update the section in place. `CLAUDE.md` holds only the pointer below, never the rules; create it when absent, otherwise add or update the `## Agent instructions` section in place. The pointer exists because Claude Code reads `CLAUDE.md` and not `AGENTS.md`.
+- `claude-md` — `CLAUDE.md` holds the rules, added or updated in place, and `AGENTS.md` is neither created nor touched.
+- `none` — the role is deliberately off; record it under "Deliberately off" and write nothing.
+
+In every layout, update an existing section in place and keep the surrounding sections and whatever the maintainer added. Before writing, read both files for branch or merge rules under another heading, in any language — a hand-written `## 分支与合并流程` is the same rules under a name the scan cannot match. Report each one with its file and heading, then list every point where it contradicts the new section — one line each, quoting both sides — and ask which to keep. The answer goes into the new section, since it ends by taking precedence over other git instructions in the repository; a stricter hand-written rule the user keeps is written into the matching step, not left only where it was. Leave the hand-written text itself alone unless the user says to remove it. The heading grep in criterion 8 cannot see this kind of copy, so only this list will surface it. When `existing.collab_section_file` names the file the layout does not use — a repository that kept its rules in `CLAUDE.md` and now chose `agents-md`, say — moving the section is a rewrite of existing content: show the move as a diff, and do it only on the user's yes. Without that yes, leave the section where it is and report the layout as not applied.
 
 Look out for a matched file that cannot fail: if its failure path prints an `::error::` and then exits 0, GitHub marks the step green, because a step is judged by its exit code. That role is not covered, and the file is reported as a defect rather than replaced — name the file, the line and the missing `exit 1`, and let the user fix it or authorize a second check under a different job name. Writing a parallel check silently is how a repository ends up with two title checks and learns to ignore both.
 
@@ -92,7 +102,7 @@ For any target file that already exists, show a diff or a "would be left as is" 
 
 ## 5. Write
 
-Substitute the four placeholders, and only these four, all defined inside `templates/`:
+Substitute the five placeholders, and only these five, all defined inside `templates/`:
 
 | Placeholder | Meaning |
 |---|---|
@@ -100,10 +110,30 @@ Substitute the four placeholders, and only these four, all defined inside `templ
 | `__SCHEME__` | Xcode scheme name |
 | `__PKG_MANAGER__` | `pnpm`, `npm`, or `yarn` |
 | `__BRANCHES__` | protected long-lived branch refs, space-separated: `refs/heads/main`, plus `refs/heads/develop` under develop/main |
+| `__BASE__` | the branch every task starts from and every feature PR targets: `main` under trunk, `develop` under develop/main |
 
 Repository identity is never a placeholder: use `${{ github.repository }}` and `${{ github.repository_owner }}` inside workflows and never a literal `owner/repo`. After writing, grep each written file for the tokens above and confirm zero hits; a leftover token is a broken workflow, not cosmetic noise.
 
 The commit-type list inside `pr-title.yml` is content, not a placeholder. When the repository already documents its own set — `ci`, `perf`, `build`, or a different order — use that set instead of the template's, and say which one you took. A new title check that rejects a type the project has been using is a regression dressed as a gate.
+
+[agent-rules.md](templates/agent-rules.md) is written as a section in the file the `agent_rules` layout names, never as a file of its own, and it is the one written artifact whose reader is an agent rather than a human. Its reader is an agent working for someone who may not use git, so it is a procedure in task order — start, submit, clean up, undo — with the exact command at each step, because every step an agent gets right only from its own git knowledge is a step a weaker agent gets wrong. Verification on two repositories found each of these failing when the rules said only what to do and not how: a fresh clone with no push guard, a branch cut from a stale local base, unrelated changes swept into a commit by `git add -A`, a conflict discovered only by the PR, and no way back from a merged mistake except `reset`.
+
+`__BASE__` sets the base. Under develop/main, also add the release line to the pull request section — releases are PRs from `develop` to `main` titled `release:`, merged with a merge commit — and use the repository's own type set in the title example, the same set `pr-title.yml` enforces. A rules file that demands a prefix the title check rejects is worse than none. When `.githooks/` belongs to the repository rather than this skill and something else installs it — a `prepare` script, for instance — keep the hooksPath step anyway: that installer only runs when someone runs it. When the stack has lint and test commands, name them in the submit section exactly as the CI workflow runs them, so the local check and the PR check are the same check. When a linked issue is required — `require_linked_issue: true`, or an existing check that fails without one — make the `Closes #<n>` line mandatory in the pull request section, and add that when no issue exists the agent opens one with `gh issue create` describing the change first. A revert PR needs one too.
+
+Write the section in the repository's documentation language. A repository whose docs and commit subjects are in Chinese gets the section in Chinese, with the commands and headings kept verbatim — `## GitHub collaboration` stays English because it is the marker `detect.sh` and criterion 8 search for. The person reading the agent's explanations is the one who speaks that language, and an agent mirrors the language of the instructions it was given.
+
+Keep the section pointing at `docs/agents/github-collab.md` rather than restating the branch model in it: one copy of a decision, or the two drift and the agent follows the stale one. Where a hand-written section already gives a stricter instruction for the same step — a check that the branch carries only its own commits, say — keep that instruction's substance in the new step rather than dropping it, and say so in the report.
+
+Under `agents-md`, `CLAUDE.md` gets this pointer and nothing else about collaboration:
+
+```markdown
+## Agent instructions
+
+Project rules for agents live in `AGENTS.md`; read it before changing code,
+branches, CI or merge settings.
+```
+
+When `CLAUDE.md` does not exist, create it with just this section. When it exists and `existing.claude_pointer` is false, append it. When `existing.claude_pointer` is true, check which form it is: an `@AGENTS.md` import line already makes Claude Code load the rules, so write nothing; an `## Agent instructions` section gets its body replaced in place. Everything else in the file stays untouched.
 
 Remote writes are printed, not performed, unless the user explicitly authorized them in step 3. That default exists because `gh api` PATCH and POST calls change settings for every collaborator and are not visibly reversible inside a "set up my repo" request. Print the commands so they can be pasted, with `{owner}/{repo}` resolved from `detect.sh`'s `repo.slug`. `${{ github.repository }}` is an Actions expression and a shell pastes it literally, so it belongs inside a workflow file and nowhere else. When `repo.slug` is null there is nothing to resolve — leave the literal `{owner}/{repo}` in the command and say that `gh repo create` comes first. Inventing an owner is worse than a token the user is told to fill.
 
@@ -151,15 +181,16 @@ When a remote write runs and fails, report the status code and the response body
 
 ## 6. Verify
 
-All seven must pass before you report success. A criterion that ran and failed is a failure, not a caveat. A criterion that could not run is SKIP with the reason stated — no remote, or a branch model the criterion does not apply to — never passed, and never counted as a failure. What is not allowed is marking a criterion passed that was not run.
+All eight must pass before you report success. A criterion that ran and failed is a failure, not a caveat. A criterion that could not run is SKIP with the reason stated — no remote, or a branch model the criterion does not apply to — never passed, and never counted as a failure. What is not allowed is marking a criterion passed that was not run.
 
-1. Every role is filled — title, tests and merge from a written file, an existing workflow, a native behaviour or a repository setting, plus branch source under develop/main — and both baseline files are in place: `.github/pull_request_template.md` and `.githooks/pre-push`. A missing role or a missing baseline file is a failure, and so is a role marked covered without naming the source that performs it.
+1. Every role is filled — title, tests and merge from a written file, an existing workflow, a native behaviour or a repository setting; agent rules from the `## GitHub collaboration` section in the file the layout names, or recorded as off under `none`; branch source under develop/main — and both baseline files are in place: `.github/pull_request_template.md` and `.githooks/pre-push`. A missing role or a missing baseline file is a failure, and so is a role marked covered without naming the source that performs it.
 2. Every written YAML file parses, and `sh -n .githooks/pre-push` passes. Use whatever parser the machine has — `ruby -ryaml`, `python3` with PyYAML, or `yq` — and name the one you used; a parse error is a failure whichever tool reports it. When no YAML was written, this criterion is SKIP with that reason.
 3. No placeholder token remains in any written file.
 4. `docs/agents/github-collab.md` exists and its fenced block parses.
 5. If `core.hooksPath` was set, `git config core.hooksPath` prints `.githooks`.
 6. Under develop/main, merge automation is covered — `on-merge.yml`, or an existing workflow whose jobs perform all three actions — and `docs/agents/git-workflow.md` exists.
 7. If a ruleset was created, `GET /repos/{owner}/{repo}/rulesets` lists its name.
+8. The rules section exists once, in the file the layout names, and names the base branch the model uses: `grep -c "origin/<base>" <file>` is at least one, with `<base>` being `develop` under develop/main and `main` under trunk. Under `agents-md`: `grep -c '^## GitHub collaboration' AGENTS.md` prints 1, `grep -Eq '^## Agent instructions|^[[:space:]]*@(\./)?AGENTS\.md[[:space:]]*$' CLAUDE.md` succeeds, and `grep -q '^## GitHub collaboration' CLAUDE.md` fails. Under `claude-md`: `grep -c '^## GitHub collaboration' CLAUDE.md` prints 1 and `AGENTS.md`, if it exists, has no such section. Under `none`, SKIP with that reason. A second copy in the other file is a failure, not extra coverage — unless the user declined the move, in which case report the criterion as failed with that reason rather than passed.
 
 `gh workflow list` is deliberately not a criterion. It reads the workflows on the remote default branch, and this skill writes files without committing or pushing them, so the check would fail on every honest run. Mention it as the user's follow-up after they push.
 
@@ -209,13 +240,16 @@ It rewrites nothing that already works. A role covered by a workflow under anoth
 
 It does not write `CODEOWNERS`, `dependabot.yml`, `ISSUE_TEMPLATE/`, `CONTRIBUTING.md`, or `CODE_OF_CONDUCT.md`, because none of them pay for themselves on a new repo. `CODEOWNERS` is offered once, as a suggestion, when contributors exceed one.
 
+The agent rules it writes are not a contributor handbook. They sit where an agent already reads at session start and say what the agent must do; teaching a person to use git is a different document with a different reader, and writing it would put the skill's maintenance cost on prose that ages fastest.
+
 ## Reading mode: `--check`
 
-With `--check`, do none of the above writing. Run `detect.sh`, read the state file, and print four headings in this order, a short paragraph each: branch model, workflow conflicts, what can be enforced, required checks.
+With `--check`, do none of the above writing. Run `detect.sh`, read the state file, and print five headings in this order, a short paragraph each: branch model, workflow conflicts, what can be enforced, required checks, agent rules.
 
 - **Branch model.** Compare the recorded choice with current evidence. A `develop` that went quiet, or one that now carries a deploy job, is the common drift.
 - **Workflow conflicts.** Duplicate title checks, two workflows claiming the same job name, a role the recorded state counts as covered while `workflow_roles` no longer lists a file for it, and a `ci_trigger` that no longer matches the recorded `ci_tier` — a test job moved behind a `branches:` filter is the common drift.
 - **Enforcement.** Whatever the ruleset probe returned, in the words step 2 prescribes: available, unavailable, or unmeasured.
 - **Required checks.** Whether the recorded check names have actually run. The fact lives in the Actions history: `gh run list --workflow=ci.yml --status success --limit 1` returning a run, or `gh api "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?status=success&per_page=1"` returning a non-empty array. With no remote, say unmeasured.
+- **Agent rules.** Whether the rules section sits where the recorded `agent_rules` layout says, whether `CLAUDE.md` points at `AGENTS.md` under `agents-md`, and whether a second copy has appeared in the other file — that copy is the drift this check exists for. The title example in the rules is the other: a rules file still naming a type the title check now rejects sends every agent into a failing PR.
 
 Diagnostics and repair stay separate commands on purpose — it leaves a moment for the user to say no.
