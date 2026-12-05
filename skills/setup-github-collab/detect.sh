@@ -309,6 +309,25 @@ if [ "$is_git" = true ]; then
   hooks_path=$(git config --get core.hooksPath 2>/dev/null)
 fi
 
+# Agent rule files. The rules live in one file and the other points at it, so
+# the probes answer two questions: does the rules section exist (collab_section_file),
+# and does CLAUDE.md carry the pointer section that sends an agent there.
+claude_md=false
+agents_md=false
+collab_section_file=''
+claude_pointer=false
+for f in CLAUDE.md AGENTS.md; do
+  if [ -f "$repo_root/$f" ]; then
+    if [ "$f" = 'CLAUDE.md' ]; then claude_md=true; else agents_md=true; fi
+    if [ -z "$collab_section_file" ] && grep -Eq '^##[[:space:]]+GitHub collaboration[[:space:]]*$' "$repo_root/$f" 2>/dev/null; then
+      collab_section_file=$f
+    fi
+  fi
+done
+if [ "$claude_md" = true ] && grep -Eq '^##[[:space:]]+Agent instructions[[:space:]]*$' "$repo_root/CLAUDE.md" 2>/dev/null; then
+  claude_pointer=true
+fi
+
 # --- Stack ------------------------------------------------------------------
 #
 # An Xcode project wins over package.json when both are present. iOS apps
@@ -849,6 +868,10 @@ printf '    "ci_trigger": %s,\n' "$(json_str_or_null "$ci_trigger")"
 printf '    "rulesets": %s,\n' "$rulesets_json"
 printf '    "pr_template": %s,\n' "$(json_bool "$pr_template")"
 printf '    "codeowners": %s,\n' "$(json_bool "$codeowners")"
+printf '    "claude_md": %s,\n' "$(json_bool "$claude_md")"
+printf '    "agents_md": %s,\n' "$(json_bool "$agents_md")"
+printf '    "collab_section_file": %s,\n' "$(json_str_or_null "$collab_section_file")"
+printf '    "claude_pointer": %s,\n' "$(json_bool "$claude_pointer")"
 printf '    "hooks_path": %s\n' "$(json_str_or_null "$hooks_path")"
 printf '  },\n'
 printf '  "stack": { "kind": %s, "evidence": %s, "release": %s }\n' \
