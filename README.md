@@ -25,7 +25,7 @@ Claude Code reads `~/.claude/skills/*/SKILL.md` at session start, so edits take 
 
 Five roles: CI, PR title, branch source, merge automation, agent rules. The skill decides which ones a repository needs, then fills only the missing ones — existing workflows are classified by what they do, not by filename, so a repository that already covers a role is not asked to duplicate it.
 
-**Agent rules.** One change one short branch, a PR per change, no merge before the checks are green, no editing CI to fake a pass. You pick where they live: `AGENTS.md` with a pointer in `CLAUDE.md` (recommended, so every agent reads one copy), `CLAUDE.md` alone, or nowhere. Either way the rules exist in one file only.
+**Agent rules.** A step-by-step procedure for the agent working on someone's behalf, so a person who does not use git can describe a change and get a reviewed PR: install the push guard, fetch, set aside unrelated edits, branch from the remote base, stage only the task's files, check for conflicts before pushing and explain them in plain words, clean up after merge, and undo a bad merge with `git revert`, never `reset`. You pick where they live: `AGENTS.md` with a pointer in `CLAUDE.md` (recommended, so every agent reads one copy), `CLAUDE.md` alone, or nowhere. Either way the rules exist in one file only.
 
 **Branch model.** A second long-lived branch pays for itself only when something downstream uses it: a deploy on `develop`, or a staging environment behind it. Without one, `develop` is where unverified code waits for a verifier who never comes. The skill reads workflows, environments and 90-day history, picks trunk by default, and reports the conclusion with the evidence and the condition that would flip it.
 

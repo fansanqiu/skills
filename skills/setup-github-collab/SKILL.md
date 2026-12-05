@@ -102,7 +102,7 @@ For any target file that already exists, show a diff or a "would be left as is" 
 
 ## 5. Write
 
-Substitute the four placeholders, and only these four, all defined inside `templates/`:
+Substitute the five placeholders, and only these five, all defined inside `templates/`:
 
 | Placeholder | Meaning |
 |---|---|
@@ -110,12 +110,19 @@ Substitute the four placeholders, and only these four, all defined inside `templ
 | `__SCHEME__` | Xcode scheme name |
 | `__PKG_MANAGER__` | `pnpm`, `npm`, or `yarn` |
 | `__BRANCHES__` | protected long-lived branch refs, space-separated: `refs/heads/main`, plus `refs/heads/develop` under develop/main |
+| `__BASE__` | the branch every task starts from and every feature PR targets: `main` under trunk, `develop` under develop/main |
 
 Repository identity is never a placeholder: use `${{ github.repository }}` and `${{ github.repository_owner }}` inside workflows and never a literal `owner/repo`. After writing, grep each written file for the tokens above and confirm zero hits; a leftover token is a broken workflow, not cosmetic noise.
 
 The commit-type list inside `pr-title.yml` is content, not a placeholder. When the repository already documents its own set — `ci`, `perf`, `build`, or a different order — use that set instead of the template's, and say which one you took. A new title check that rejects a type the project has been using is a regression dressed as a gate.
 
-[agent-rules.md](templates/agent-rules.md) is written as a section in the file the `agent_rules` layout names, never as a file of its own, and it is the one written artifact whose reader is an agent rather than a human. It ships trunk-shaped: base `main`, squash merges. Under develop/main, change the base to `develop`, add the release line — releases are PRs from `develop` to `main` titled `release:`, merged with a merge commit — and use the repository's own type set in the title example, the same set `pr-title.yml` enforces. A rules file that demands a prefix the title check rejects is worse than none. Keep the section pointing at `docs/agents/github-collab.md` rather than restating the branch model in it: one copy of a decision, or the two drift and the agent follows the stale one.
+[agent-rules.md](templates/agent-rules.md) is written as a section in the file the `agent_rules` layout names, never as a file of its own, and it is the one written artifact whose reader is an agent rather than a human. Its reader is an agent working for someone who may not use git, so it is a procedure in task order — start, submit, clean up, undo — with the exact command at each step, because every step an agent gets right only from its own git knowledge is a step a weaker agent gets wrong. Verification on two repositories found each of these failing when the rules said only what to do and not how: a fresh clone with no push guard, a branch cut from a stale local base, unrelated changes swept into a commit by `git add -A`, a conflict discovered only by the PR, and no way back from a merged mistake except `reset`.
+
+`__BASE__` sets the base. Under develop/main, also add the release line to the pull request section — releases are PRs from `develop` to `main` titled `release:`, merged with a merge commit — and use the repository's own type set in the title example, the same set `pr-title.yml` enforces. A rules file that demands a prefix the title check rejects is worse than none. When `.githooks/` belongs to the repository rather than this skill and something else installs it — a `prepare` script, for instance — keep the hooksPath step anyway: that installer only runs when someone runs it. When the stack has lint and test commands, name them in the submit section exactly as the CI workflow runs them, so the local check and the PR check are the same check.
+
+Write the section in the repository's documentation language. A repository whose docs and commit subjects are in Chinese gets the section in Chinese, with the commands and headings kept verbatim — `## GitHub collaboration` stays English because it is the marker `detect.sh` and criterion 8 search for. The person reading the agent's explanations is the one who speaks that language, and an agent mirrors the language of the instructions it was given.
+
+Keep the section pointing at `docs/agents/github-collab.md` rather than restating the branch model in it: one copy of a decision, or the two drift and the agent follows the stale one. Where a hand-written section already gives a stricter instruction for the same step — a check that the branch carries only its own commits, say — keep that instruction's substance in the new step rather than dropping it, and say so in the report.
 
 Under `agents-md`, `CLAUDE.md` gets this pointer and nothing else about collaboration:
 
@@ -183,7 +190,7 @@ All eight must pass before you report success. A criterion that ran and failed i
 5. If `core.hooksPath` was set, `git config core.hooksPath` prints `.githooks`.
 6. Under develop/main, merge automation is covered — `on-merge.yml`, or an existing workflow whose jobs perform all three actions — and `docs/agents/git-workflow.md` exists.
 7. If a ruleset was created, `GET /repos/{owner}/{repo}/rulesets` lists its name.
-8. The rules section exists once, in the file the layout names. Under `agents-md`: `grep -c '^## GitHub collaboration' AGENTS.md` prints 1, `grep -Eq '^## Agent instructions|^[[:space:]]*@(\./)?AGENTS\.md[[:space:]]*$' CLAUDE.md` succeeds, and `grep -q '^## GitHub collaboration' CLAUDE.md` fails. Under `claude-md`: `grep -c '^## GitHub collaboration' CLAUDE.md` prints 1 and `AGENTS.md`, if it exists, has no such section. Under `none`, SKIP with that reason. A second copy in the other file is a failure, not extra coverage — unless the user declined the move, in which case report the criterion as failed with that reason rather than passed.
+8. The rules section exists once, in the file the layout names, and names the base branch the model uses: `grep -c "origin/<base>" <file>` is at least one, with `<base>` being `develop` under develop/main and `main` under trunk. Under `agents-md`: `grep -c '^## GitHub collaboration' AGENTS.md` prints 1, `grep -Eq '^## Agent instructions|^[[:space:]]*@(\./)?AGENTS\.md[[:space:]]*$' CLAUDE.md` succeeds, and `grep -q '^## GitHub collaboration' CLAUDE.md` fails. Under `claude-md`: `grep -c '^## GitHub collaboration' CLAUDE.md` prints 1 and `AGENTS.md`, if it exists, has no such section. Under `none`, SKIP with that reason. A second copy in the other file is a failure, not extra coverage — unless the user declined the move, in which case report the criterion as failed with that reason rather than passed.
 
 `gh workflow list` is deliberately not a criterion. It reads the workflows on the remote default branch, and this skill writes files without committing or pushing them, so the check would fail on every honest run. Mention it as the user's follow-up after they push.
 
