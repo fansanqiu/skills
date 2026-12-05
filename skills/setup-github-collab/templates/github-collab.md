@@ -3,7 +3,8 @@
 <!--
 Written by setup-github-collab. A rerun reads the block at the end and treats
 every answer there as settled: it fills gaps, updates the decisions that
-changed, and leaves the prose alone. Delete the block to force a full run.
+changed, and leaves the prose alone, except a statement it wrote that the
+current facts disprove. Delete the block to force a full run.
 -->
 
 ## Branch model
