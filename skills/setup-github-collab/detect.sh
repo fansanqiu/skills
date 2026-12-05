@@ -570,15 +570,28 @@ if [ "$develop_known" = true ] && printf '%s\n' "$branches_raw" | grep -Fxq 'dev
   develop_present=true
 fi
 
-# How far HEAD is from the remote default branch. The role scan reads the
-# working tree, so a workflow that exists only on the remote looks missing and
-# would be written a second time. The counts let step 4 say "check the remote
-# before you call this role missing" instead of guessing.
+# How far HEAD is from the remote copy of the branch checked out. The role scan
+# reads the working tree, so a workflow that exists only on the remote looks
+# missing and would be written a second time. The comparison is against the
+# branch's upstream, else origin/<current branch>, and only then the default
+# branch: under develop/main the default is often `main`, and comparing a
+# develop checkout with it measures the gap between two long-lived branches,
+# not whether this tree is current. `compared_to` names the ref used.
 ahead=''
 behind=''
-if [ "$is_git" = true ] && [ -n "$default_branch" ]; then
-  if git rev-parse --verify --quiet "refs/remotes/origin/$default_branch" >/dev/null 2>&1; then
-    counts=$(git rev-list --left-right --count "HEAD...origin/$default_branch" 2>/dev/null)
+compared_to=''
+if [ "$is_git" = true ]; then
+  compared_to=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)
+  if [ -z "$compared_to" ]; then
+    current_branch=$(git branch --show-current 2>/dev/null)
+    if [ -n "$current_branch" ] && git rev-parse --verify --quiet "refs/remotes/origin/$current_branch" >/dev/null 2>&1; then
+      compared_to="origin/$current_branch"
+    elif [ -n "$default_branch" ] && git rev-parse --verify --quiet "refs/remotes/origin/$default_branch" >/dev/null 2>&1; then
+      compared_to="origin/$default_branch"
+    fi
+  fi
+  if [ -n "$compared_to" ]; then
+    counts=$(git rev-list --left-right --count "HEAD...$compared_to" 2>/dev/null)
     ahead=$(printf '%s' "$counts" | awk '{print $1}')
     behind=$(printf '%s' "$counts" | awk '{print $2}')
   fi
@@ -845,7 +858,7 @@ printf '    "slug": %s,\n' "$(json_str_or_null "$slug")"
 printf '    "exists": %s,\n' "$(json_bool "$repo_exists")"
 printf '    "visibility": %s,\n' "$(json_str_or_null "$visibility")"
 printf '    "default_branch": %s,\n' "$(json_str_or_null "$default_branch")"
-printf '    "ahead": %s, "behind": %s,\n' "$(json_num_or_null "$ahead")" "$(json_num_or_null "$behind")"
+printf '    "ahead": %s, "behind": %s, "compared_to": %s,\n' "$(json_num_or_null "$ahead")" "$(json_num_or_null "$behind")" "$(json_str_or_null "$compared_to")"
 if [ -n "$admin" ]; then
   printf '    "admin": %s,\n' "$(json_bool "$admin")"
 else
